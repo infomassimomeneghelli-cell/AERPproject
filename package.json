@@ -1,0 +1,44 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+
+/**
+ * GET /api/documents/:id/sections
+ * Restituisce l'albero completo delle sezioni/paragrafi di un documento,
+ * ordinato per orderIndex, per popolare l'indice espandibile a sinistra
+ * e la vista documento a destra.
+ */
+export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
+  const sections = await prisma.section.findMany({
+    where: { documentId: params.id },
+    orderBy: { orderIndex: "asc" },
+    select: {
+      id: true,
+      parentId: true,
+      number: true,
+      title: true,
+      kind: true,
+      level: true,
+      page: true,
+      fullText: true,
+      keywords: true,
+      aiSummary: true,
+    },
+  });
+
+  if (sections.length === 0) {
+    return NextResponse.json({ error: "Documento non trovato o non ancora indicizzato" }, { status: 404 });
+  }
+
+  // costruzione albero
+  const byId = Object.fromEntries(sections.map((s) => [s.id, { ...s, children: [] as any[] }]));
+  const roots: any[] = [];
+  for (const s of sections) {
+    if (s.parentId && byId[s.parentId]) {
+      byId[s.parentId].children.push(byId[s.id]);
+    } else {
+      roots.push(byId[s.id]);
+    }
+  }
+
+  return NextResponse.json({ tree: roots, flat: sections });
+}

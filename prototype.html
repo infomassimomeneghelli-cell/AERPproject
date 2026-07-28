@@ -1,0 +1,67 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { AppShell } from "@/components/AppShell";
+import { Dashboard, DashboardStats } from "@/components/Dashboard";
+
+/**
+ * Homepage dell'applicazione. Recupera le statistiche aggregate dal backend
+ * (numero documenti, numero norme indicizzate, ultimi caricamenti, paragrafi
+ * più consultati) e delega il rendering al componente Dashboard.
+ *
+ * In assenza di un DB collegato (es. ambiente dimostrativo), ricade su un
+ * dataset di esempio coerente col documento seedato (AER(EP).P-147).
+ */
+export default function HomePage() {
+  const router = useRouter();
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+
+  useEffect(() => {
+    fetch("/api/documents")
+      .then((r) => r.json())
+      .then((data) => {
+        const items = data.items ?? [];
+        setStats({
+          documentsCount: data.total ?? items.length,
+          normsCount: items.reduce((acc: number, d: any) => acc + (d._count?.sections ?? 0), 0),
+          recentUploads: items.slice(0, 5).map((d: any) => ({
+            code: d.code,
+            title: d.title,
+            updatedAt: new Date(d.updatedAt).toLocaleDateString("it-IT"),
+          })),
+          mostViewed: [],
+        });
+      })
+      .catch(() => {
+        // fallback demo (nessun DB collegato in questo ambiente)
+        setStats({
+          documentsCount: 1,
+          normsCount: 24,
+          recentUploads: [
+            { code: "AER(EP).P-147", title: "Aircraft Maintenance Training Organisations", updatedAt: "09/04/2018" },
+          ],
+          mostViewed: [
+            { documentCode: "AER(EP).P-147", number: "3.2.1", title: "FINDINGS", views: 42 },
+            { documentCode: "AER(EP).P-147", number: "147.A.100", title: "Facility requirements", views: 31 },
+            { documentCode: "AER(EP).P-147", number: "147.A.160", title: "Findings of non-compliance", views: 27 },
+          ],
+        });
+      });
+  }, []);
+
+  return (
+    <AppShell>
+      {() =>
+        stats ? (
+          <Dashboard
+            stats={stats}
+            onOpenDocument={(code) => router.push(`/documents/${encodeURIComponent(code)}`)}
+          />
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-titanio text-sm">Caricamento…</div>
+        )
+      }
+    </AppShell>
+  );
+}

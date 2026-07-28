@@ -1,0 +1,112 @@
+import { NextRequest, NextResponse } from "next/server";
+import { writeFile, mkdir } from "fs/promises";
+import path from "path";
+import { prisma } from "@/lib/db";
+import { splitIntoSections } from "@/lib/parsing";
+
+// Estrattori di testo per formato (implementazioni reali in produzione:
+// pdf-parse per PDF con fallback OCR via tesseract.js se il testo estratto
+// è vuoto/troppo corto; mammoth per DOCX; xlsx per Excel).
+async function extractText(filePath: string, fileType: string): Promise<string> {
+  if (fileType === "pdf") {
+    const pdfParse = (await import("pdf-parse")).default;
+    const { readFile } = await import("fs/promises");
+    const buffer = await readFile(filePath);
+    const data = await pdfParse(buffer);
+    if (data.text.trim().length < 200) {
+      // testo quasi assente => probabile scansione, esegue OCR
+      return runOcr(filePath);
+    }
+    return data.text;
+  }
+  if (fileType === "docx") {
+    const mammoth = await import("mammoth");
+    const { value } = await mammoth.extractRawText({ path: filePath });
+    return value;
+  }
+  if (fileType === "xlsx") {
+    const XLSX = await import("xlsx");
+    const wb = XLSX.readFile(filePath);
+    return wb.SheetNames.map((name) => XLSX.utils.sheet_to_csv(wb.Sheets[name])).join("\n\n");
+  }
+  const { readFile } = await import("fs/promises");
+  return (await readFile(filePath)).toString("utf-8");
+}
+
+async function runOcr(filePath: string): Promise<string> {
+  const { createWorker } = await import("tesseract.js");
+  const worker = await createWorker(process.env.OCR_LANGUAGE ?? "ita");
+  const {
+    data: { text },
+  } = await worker.recognize(filePath);
+  await worker.terminate();
+  return text;
+}
+
+/**
+ * POST /api/upload  (multipart/form-data)
+ * fields: file, code, title, category, authority, edition, uploadedById
+ *
+ * Pipeline sincrona (in produzione andrebbe accodata a un worker):
+ *   1. salva il file su STORAGE_LOCAL_PATH
+ *   2. estrae il testo (con OCR automatico se necessario)
+ *   3. lo divide in sezioni gerarchiche (splitIntoSections)
+ *   4. crea Document + Section[] in DB, status = ATTIVO
+ *   5. (fuori da questo file) un job separato genera embeddings/riassunti AI
+ */
+export async function POST(req: NextRequest) {
+  const form = await req.formData();
+  const file = form.get("file") as File | null;
+  if (!file) return NextResponse.json({ error: "Nessun file ricevuto" }, { status: 400 });
+
+  const code = String(form.get("code") ?? "");
+  const title = String(form.get("title") ?? file.name);
+  const category = String(form.get("category") ?? "ALTRO");
+  const fileType = (file.name.split(".").pop() ?? "pdf").toLowerCase();
+
+  const storageDir = process.env.STORAGE_LOCAL_PATH ?? "./storage/documents";
+  await mkdir(storageDir, { recursive: true });
+  const destPath = path.join(storageDir, `${Date.now()}_${file.name}`);
+  await writeFile(destPath, Buffer.from(await file.arrayBuffer()));
+
+  const rawText = await extractText(destPath, fileType);
+  const sections = splitIntoSections(rawText, code);
+
+  const doc = await prisma.document.create({
+    data: {
+      code,
+      title,
+      category: category as any,
+      originalFile: destPath,
+      fileType,
+      status: "IN_ELABORAZIONE",
+    },
+  });
+
+  const idByNumber: Record<string, string> = {};
+  let order = 0;
+  for (const s of sections) {
+    const created = await prisma.section.create({
+      data: {
+        documentId: doc.id,
+        parentId: s.parentNumber ? idByNumber[s.parentNumber] : undefined,
+        number: s.number,
+        title: s.title,
+        kind: s.kind as any,
+        level: s.level,
+        page: s.page,
+        orderIndex: order++,
+        fullText: s.fullText,
+        keywords: s.keywords,
+      },
+    });
+    idByNumber[s.number] = created.id;
+  }
+
+  await prisma.document.update({ where: { id: doc.id }, data: { status: "ATTIVO" } });
+
+  // TODO produzione: accodare generazione embeddings (per RAG),
+  // riassunto AI di documento/paragrafi, FAQ e cross-reference automatici.
+
+  return NextResponse.json({ document: doc, sectionsIndexed: sections.length }, { status: 201 });
+}

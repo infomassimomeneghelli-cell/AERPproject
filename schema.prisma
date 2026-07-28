@@ -1,0 +1,271 @@
+/**
+ * prisma/seed.ts
+ * ---------------------------------------------------------------------------
+ * Popola il database con un caso reale: AER(EP).P-147 "Aircraft Maintenance
+ * Training Organisations" (Ministero della Difesa - DAAA, Edizione 9 aprile
+ * 2018), così il progetto è consultabile fin dal primo avvio senza dover
+ * caricare manualmente un documento.
+ *
+ * Esecuzione:  npm run db:seed
+ * ---------------------------------------------------------------------------
+ */
+
+import { PrismaClient, DocumentCategory, DocumentStatus, SectionKind, CrossReferenceType } from "@prisma/client";
+
+const prisma = new PrismaClient();
+
+async function main() {
+  console.log("→ Creazione utente amministratore di esempio…");
+  const admin = await prisma.user.upsert({
+    where: { email: "admin@daaa.difesa.it" },
+    update: {},
+    create: {
+      email: "admin@daaa.difesa.it",
+      name: "Amministratore DAAA",
+      role: "ADMIN",
+    },
+  });
+
+  console.log("→ Creazione documento AER(EP).P-147…");
+  const doc = await prisma.document.create({
+    data: {
+      code: "AER(EP).P-147",
+      title: "Aircraft Maintenance Training Organisations",
+      category: DocumentCategory.PUBBLICAZIONE_TECNICA,
+      authority:
+        "Ministero della Difesa – Segretariato Generale della Difesa e Direzione Nazionale degli Armamenti – DAAA",
+      edition: "Edizione 9 aprile 2018 · Emendamento 0",
+      status: DocumentStatus.ATTIVO,
+      language: "en",
+      originalFile: "/storage/documents/aer_ep_p_147_ed_09042018.pdf",
+      fileType: "pdf",
+      pageCount: 68,
+      uploadedById: admin.id,
+    },
+  });
+
+  await prisma.documentSummary.create({
+    data: {
+      documentId: doc.id,
+      shortSummary:
+        "Recepisce l'EMAR 147 e definisce procedure amministrative e requisiti tecnici per l'approvazione, come Maintenance Training Organisation (MTO), delle organizzazioni che conducono addestramento ed esami sul personale di manutenzione aeromobili militari.",
+      detailedSummary:
+        "La pubblicazione tecnica stabilisce l'iter completo — domanda, audit, rilascio, continuazione e validità continuata — per l'approvazione di una MTO da parte della DAAA (NMAA italiana), in attuazione degli European Military Airworthiness Requirements (EMAR) 147 sviluppati nell'ambito del MAWA Forum dell'EDA. Include due allegati tecnici (Annex 1: requisiti tecnici EMAR 147 Section A; Annex 2: AMC & GM) e otto moduli operativi (Attachment A-H) per domanda, audit, findings, corrective action plan e certificazione.",
+      objectives:
+        "Garantire che le organizzazioni di addestramento manutentivo aeronautico militare operino secondo standard armonizzati a livello europeo (EMAR), assicurando la qualità della formazione del personale tecnico.",
+      scope:
+        "Tutte le Organizzazioni che svolgono attività di addestramento ed esame nei confronti del personale incaricato di manutenzione su aeromobili militari e relativi componenti.",
+      procedures:
+        "Domanda (EMAR Form 12) → Audit Stage 1/2 secondo checklist → Verification Visit Report (Positivo/Condizionato/Negativo) → rilascio certificato di approvazione (validità illimitata, riesame ogni 24 mesi).",
+      roles: "Accountable Manager, Quality Manager, Istruttori, Esaminatori di conoscenza, Valutatori pratici, DAAA/NMAA, Surveyor/Auditing Team.",
+      deadlines:
+        "Certificati secondo la precedente TP validi fino al 30/06/2020; richiesta di nuova approvazione entro il 30/06/2019; riesame di conformità ogni 24 mesi; Corrective Action Plan entro 15 giorni dal ricevimento dell'Audit Report.",
+      checklist: [
+        "Verificare la presenza e validità della MTOE (147.A.140)",
+        "Verificare nomina Accountable Manager (147.A.105)",
+        "Verificare requisiti di struttura/aule/officine (147.A.100)",
+        "Verificare registri istruttori/esaminatori (147.A.110)",
+        "Verificare sistema qualità e audit indipendente (147.A.130)",
+      ],
+      mindMap: {
+        label: "AER(EP).P-147",
+        children: [
+          { label: "Introduzione e scopo" },
+          { label: "Procedura di approvazione", children: [
+            { label: "Domanda" }, { label: "Audit" }, { label: "Findings" }, { label: "Rilascio" },
+          ]},
+          { label: "Requisiti tecnici (Annex 1)", children: [
+            { label: "Facility" }, { label: "Personale" }, { label: "Materiale didattico" }, { label: "Esami" },
+          ]},
+          { label: "AMC & GM (Annex 2)" },
+        ],
+      },
+    },
+  });
+
+  console.log("→ Glossario…");
+  const glossary: Array<[string, boolean, string]> = [
+    ["MTO", true, "Maintenance Training Organisation — organizzazione approvata a condurre addestramento ed esami di manutenzione aeronautica."],
+    ["NMAA", true, "National Military Airworthiness Authority — in Italia, la DAAA."],
+    ["DAAA", true, "Direzione degli Armamenti Aeronautici e per l'Aeronavigabilità."],
+    ["MTOE", true, "Maintenance Training Organisation Exposition — il manuale organizzativo della MTO."],
+    ["EMAR", true, "European Military Airworthiness Requirements, sviluppati dal MAWA Forum (EDA)."],
+    ["MAML", true, "Military Aircraft Maintenance Licence."],
+    ["AMTO", true, "Approved Maintenance Training Organisation."],
+    ["PAC", true, "Piano di Azione Correttiva (Corrective Action Plan)."],
+  ];
+  for (const [term, isAcronym, definition] of glossary) {
+    await prisma.glossaryTerm.upsert({
+      where: { documentId_term: { documentId: doc.id, term } },
+      update: {},
+      create: { documentId: doc.id, term, isAcronym, definition },
+    });
+  }
+
+  console.log("→ Sezioni (paragrafi indicizzati singolarmente)…");
+
+  type Seed = {
+    key: string;
+    number: string;
+    title: string;
+    kind: SectionKind;
+    level: number;
+    page?: string;
+    parentKey?: string;
+    text: string;
+  };
+
+  const seeds: Seed[] = [
+    { key: "s1", number: "1.", title: "INTRODUCTION", kind: "CHAPTER", level: 1, page: "1",
+      text: "Il Decreto del Presidente della Repubblica n. 90 del 15 marzo 2010, art. 119, stabilisce che la DAAA, in conformità all'art. 745 del Codice della Navigazione, è responsabile della certificazione, registrazione e autorizzazione degli aeromobili militari alla navigazione aerea. La DAAA, come NMAA, partecipa al MAWA Forum dell'EDA, che ha sviluppato gli EMAR." },
+
+    { key: "s1-1", number: "1.1", title: "PURPOSE", kind: "PARAGRAPH", level: 2, parentKey: "s1", page: "1",
+      text: "Scopo della presente TP è recepire i requisiti prescritti dall'EMAR 147 'Aircraft Maintenance Training Organisations' e definire le procedure amministrative e i requisiti tecnici che un'organizzazione deve soddisfare per ottenere l'approvazione come Maintenance Training Organisation (MTO), per condurre addestramento ed esami come specificato in AER(EP).P-66." },
+
+    { key: "s1-2", number: "1.2", title: "APPLICABILITY", kind: "PARAGRAPH", level: 2, parentKey: "s1", page: "1",
+      text: "La presente TP si applica a tutte le Organizzazioni che svolgono attività di addestramento ed esame nei confronti del personale incaricato di svolgere attività di manutenzione su aeromobili militari e relativi componenti." },
+
+    { key: "s1-3", number: "1.3", title: "VALIDITY AND TRANSITIONAL PROVISIONS", kind: "PARAGRAPH", level: 2, parentKey: "s1", page: "1",
+      text: "I certificati di approvazione rilasciati secondo la TP precedente (AER(EP).P-2147) restano validi fino al 30 giugno 2020. Le MTO approvate ai sensi di AER(EP).P-2147 devono richiedere l'approvazione secondo la presente TP entro il 30 giugno 2019." },
+
+    { key: "s2-1", number: "2.1", title: "ADOPTION TABLE", kind: "PARAGRAPH", level: 2, page: "2",
+      text: "Tabella di corrispondenza terminologica: 'DAAA' dove è indicato 'NMAA'; 'Attachment A' dove è indicato 'EMAR Form 12' (domanda); 'Attachment B' dove è indicato 'EMAR Form 4' (approvazione personale); 'Attachment G' dove è indicato 'EMAR Form 11' (Certificato di Approvazione); 'EMAR 66' riferito a AER(EP).P-66; 'EMAR 147.B.130' riferito alla Sezione 3.2.1 della presente TP." },
+
+    { key: "s3-1", number: "3.1", title: "APPLICATION", kind: "PARAGRAPH", level: 2, page: "4",
+      text: "Le Organizzazioni presentano domanda alla DAAA usando l'EMAR Form 12 (Attachment A), allegando la MTOE (147.A.140). La DAAA nomina un team di audit (Stage 1) che verifica conformità della MTOE all'Annex 1, firma dell'Accountable Manager e conformità generale ai requisiti." },
+
+    { key: "s3-2", number: "3.2", title: "AUDIT ACTIVITIES", kind: "PARAGRAPH", level: 2, page: "5",
+      text: "I Surveyor preparano un piano di audit inviato al richiedente almeno 7 giorni prima. Le attività sono condotte secondo la checklist (Attachment C); i finding sono riportati nell'Audit Report (Attachment D)." },
+
+    { key: "s3-2-1", number: "3.2.1", title: "FINDINGS", kind: "SUBPARAGRAPH", level: 3, parentKey: "s3-2", page: "5",
+      text: "LIVELLO 1: non conformità significativa con il processo d'esame che invaliderebbe l'esame; mancato accesso della DAAA dopo due richieste scritte; assenza di Accountable Manager; non conformità significativa con il processo di addestramento. LIVELLO 2: qualsiasi non conformità col processo di addestramento diversa dal Livello 1. REMARK: rilievi che non compromettono il processo, considerati miglioramento del sistema." },
+
+    { key: "s3-3", number: "3.3", title: "ISSUE OF APPROVAL", kind: "PARAGRAPH", level: 2, page: "6",
+      text: "Il Verification Visit Report (Attachment F) può essere: POSITIVO (nessun finding, MTOE nota e applicata); CONDIZIONATO (finding di Livello 2, verifica efficacia azioni correttive entro 3 mesi); NEGATIVO (finding di Livello 1 o Livello 2 non risolti — nuova domanda solo dopo risoluzione)." },
+
+    { key: "s3-4", number: "3.4", title: "CONTINUATION OF AN APPROVAL", kind: "PARAGRAPH", level: 2, page: "6",
+      text: "Ogni AMTO deve essere riesaminata a intervalli non superiori a 24 mesi, con le stesse procedure di §3.2/3.3, includendo il monitoraggio di almeno un corso e un esame. La DAAA può condurre audit supplementari in qualsiasi momento." },
+
+    { key: "s3-5", number: "3.5", title: "CONTINUED VALIDITY OF APPROVAL", kind: "PARAGRAPH", level: 2, page: "7",
+      text: "L'approvazione è a durata illimitata e resta valida finché la MTO resta conforme, la DAAA ha accesso per verificarne la conformità, il certificato non è restituito/revocato e la MTO non modifica le strutture approvate." },
+
+    { key: "147A100", number: "147.A.100", title: "Facility requirements", kind: "SUBPARAGRAPH", level: 3, page: "A-8",
+      text: "Dimensioni e struttura devono garantire protezione dagli agenti atmosferici. Deve essere fornita accomodazione chiusa per teoria ed esami, con numero massimo di studenti conducente a un ambiente di apprendimento efficace. Devono essere forniti laboratori/officine separati dalle aule per addestramento pratico (max 15 studenti per supervisore). Devono essere previste strutture di archiviazione sicure (147.A.125) e una biblioteca tecnica appropriata." },
+
+    { key: "147A105", number: "147.A.105", title: "Personnel requirements", kind: "SUBPARAGRAPH", level: 3, page: "A-9",
+      text: "La MTO deve nominare un Accountable Manager con autorità aziendale. Deve nominare una persona/gruppo responsabile della conformità EMAR 147. Personale sufficiente per pianificare/condurre addestramento ed esami. Istruttori ed esaminatori seguono aggiornamento almeno ogni 24 mesi." },
+
+    { key: "147A110", number: "147.A.110", title: "Records of instructors, examiners and assessors", kind: "SUBPARAGRAPH", level: 3, page: "A-9",
+      text: "Registro di tutti gli istruttori, esaminatori e valutatori per minimo 5 anni dopo cessazione del rapporto, con esperienza, qualifica e storia formativa. Devono essere redatti termini di riferimento per ciascuno." },
+
+    { key: "147A125", number: "147.A.125", title: "Records of students", kind: "SUBPARAGRAPH", level: 3, page: "A-9",
+      text: "La MTO deve conservare tutti i registri di addestramento, esame e valutazione degli studenti per almeno vent'anni dal completamento del rispettivo corso." },
+
+    { key: "147A130", number: "147.A.130", title: "Training procedures and quality system", kind: "SUBPARAGRAPH", level: 3, page: "A-9",
+      text: "La MTO stabilisce procedure accettabili alla NMAA e un sistema qualità con funzione di audit indipendente per monitorare standard di addestramento, integrità di esami/valutazioni, conformità delle procedure, e un sistema di feedback verso l'Accountable Manager." },
+
+    { key: "147A135", number: "147.A.135", title: "Examinations", kind: "SUBPARAGRAPH", level: 3, page: "A-10",
+      text: "Il personale d'esame assicura la sicurezza dei quesiti. Studenti sorpresi a copiare vengono squalificati e non possono sostenere esami per almeno 12 mesi. Esaminatori che forniscono risposte vengono squalificati e l'esame è dichiarato nullo." },
+
+    { key: "147A140", number: "147.A.140", title: "Maintenance Training Organisation Exposition (MTOE)", kind: "SUBPARAGRAPH", level: 3, page: "A-10",
+      text: "La MTO fornisce un'esposizione (MTOE) che descrive organizzazione e procedure: dichiarazione dell'Accountable Manager, organigramma, elenco istruttori/esaminatori, descrizione strutture, elenco corsi, procedura di emendamento. MTOE e emendamenti sostanziali sono approvati dalla NMAA; emendamenti minori tramite procedura di esposizione." },
+
+    { key: "147A145", number: "147.A.145", title: "Privileges of the Maintenance Training Organisation", kind: "SUBPARAGRAPH", level: 3, page: "A-11",
+      text: "La MTO può condurre corsi di addestramento base EMAR 66, corsi type/task, esami per conto della NMAA e rilasciare certificati (Appendix III). Può subappaltare formazione teorica base e Military Aircraft Type Training limitatamente a specifici moduli, sotto il proprio sistema qualità." },
+
+    { key: "147A155", number: "147.A.155", title: "Continued validity of approval", kind: "SUBPARAGRAPH", level: 3, page: "A-13",
+      text: "L'approvazione è a durata illimitata e resta valida a condizione che la MTO resti conforme (secondo le disposizioni sui finding, EMAR 147.B.130), che la NMAA abbia accesso, e che il certificato non sia restituito/revocato." },
+
+    { key: "147A160", number: "147.A.160", title: "Findings of non-compliance", kind: "SUBPARAGRAPH", level: 3, page: "A-13",
+      text: "Un finding di Livello 1 riguarda non conformità gravi (esame invalidato, mancato accesso NMAA, assenza Accountable Manager, non conformità significativa nel training). Un finding di Livello 2 è ogni altra non conformità col processo di addestramento. Il titolare dell'approvazione deve definire un piano di azione correttiva entro un periodo concordato con la NMAA." },
+
+    { key: "147A200", number: "147.A.200", title: "The approved basic training course", kind: "SUBPARAGRAPH", level: 3, page: "A-14",
+      text: "Il corso base consiste di addestramento teorico, esame di conoscenza, addestramento pratico e valutazione pratica. Durata e ore minime pratiche sono conformi all'Appendix I. La durata dei corsi di conversione è determinata dalla MTO." },
+
+    { key: "147A300", number: "147.A.300", title: "Aircraft type/task training", kind: "SUBPARAGRAPH", level: 3, page: "A-15",
+      text: "Una MTO deve essere approvata per svolgere l'addestramento di tipo e/o compito EMAR 66 aeromobile, o parte di esso, soggetta alla conformità con lo standard specificato in EMAR 66.A.45." },
+  ];
+
+  const idByKey: Record<string, string> = {};
+  for (const s of seeds) {
+    const created = await prisma.section.create({
+      data: {
+        documentId: doc.id,
+        parentId: s.parentKey ? idByKey[s.parentKey] : undefined,
+        number: s.number,
+        title: s.title,
+        kind: s.kind,
+        level: s.level,
+        page: s.page,
+        orderIndex: seeds.indexOf(s),
+        fullText: s.text,
+        keywords: s.title.toLowerCase().split(/\s+/).filter((w) => w.length > 3),
+        topics: [],
+      },
+    });
+    idByKey[s.key] = created.id;
+  }
+
+  console.log("→ Cross-reference…");
+  await prisma.crossReference.create({
+    data: {
+      sourceDocumentId: doc.id,
+      sourceSectionId: idByKey["147A155"],
+      targetSectionId: idByKey["s3-2-1"],
+      targetDocumentId: doc.id,
+      type: CrossReferenceType.CITES,
+    },
+  });
+  await prisma.crossReference.create({
+    data: {
+      sourceDocumentId: doc.id,
+      sourceSectionId: idByKey["147A160"],
+      targetSectionId: idByKey["s3-3"],
+      targetDocumentId: doc.id,
+      type: CrossReferenceType.RELATED_TOPIC,
+      confidence: 0.86,
+    },
+  });
+  await prisma.crossReference.create({
+    data: {
+      sourceDocumentId: doc.id,
+      sourceSectionId: idByKey["s1-1"],
+      targetLabel: "AER(EP).P-66",
+      type: CrossReferenceType.CITES,
+    },
+  });
+
+  console.log("→ FAQ generate (esempio) e quiz…");
+  await prisma.faq.create({
+    data: {
+      sectionId: idByKey["s3-2-1"],
+      question: "Qual è la differenza tra un finding di Livello 1 e uno di Livello 2?",
+      answer:
+        "Un finding di Livello 1 è una non conformità grave (es. esame invalidato, assenza dell'Accountable Manager, mancato accesso della DAAA); un finding di Livello 2 è qualsiasi altra non conformità col processo di addestramento, meno grave e gestibile con un piano di azione correttiva.",
+    },
+  });
+  await prisma.quizQuestion.create({
+    data: {
+      sectionId: idByKey["s3-3"],
+      type: "MULTIPLE_CHOICE",
+      prompt: "Quale esito del Verification Visit Report consente comunque il rilascio dell'approvazione, previa verifica delle azioni correttive?",
+      options: [
+        { label: "Positivo", correct: false },
+        { label: "Condizionato", correct: true },
+        { label: "Negativo", correct: false },
+      ],
+      explanation: "L'esito 'Condizionato' si applica quando sono presenti finding di Livello 2 ma nessun Livello 1; l'approvazione richiede la verifica dell'efficacia delle azioni correttive entro 3 mesi.",
+    },
+  });
+
+  console.log("✔ Seed completato:", doc.code, "-", seeds.length, "sezioni.");
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
